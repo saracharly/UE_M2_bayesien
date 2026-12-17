@@ -247,4 +247,8 @@ hist(mod_NAO2_fit$BUGSoutput$sims.matrix[,"b"])
 abline(v = 0.055, col = "red", lwd = 2)
 hist(mod_NAO2_fit$BUGSoutput$sims.matrix[,"c"])
 abline(v = -0.069, col = "red", lwd = 2)
+par(mfrow = c(1, 1))
 
+plot(data$NAOdjfm ,data$portees ,ylab = "nb jeunes par poules", ylim= c(0.5,3), xlab = "NAO hiver centré-réduit", main = "NAO hiver en fonction du nombre de jeunes par poule")
+a <- 0.55; b <- 0.014; c <- -0.053;
+curve(exp(a + b * x + c * x^2), add = TRUE, col = "red", lwd = 2)
