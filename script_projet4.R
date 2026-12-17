@@ -1,0 +1,135 @@
+# Ne pas faire plus que GLMM avec une variable explicative ou deux et une effet aleatoire sur l'intercept. 
+# Pas d'effet aleatoire sur la pente.
+# script R + pdf rapport , ou fichier R makdown possible
+# attention à bien centrer réduire la variable explicative.
+# Verifier la convergence, R hat, n iteration efficace >400
+# transformer en numeric la variables aléatoire pour le codage
+
+### Packages 
+library(ggplot2)
+library(dplyr)
+library(R2jags)
+
+### Importation des données 
+setwd("/home/sarao/M2.S7/bayesien/projets/projet4/")
+data <- read.csv("tetras.csv", header = TRUE, sep = ";")
+
+### Refaire la figure 4.a de l'article avec les estimateurs du tableau 2 de l'article
+data$portees<-data$jeunes/data$poules
+plot(data$NAOdjfm ,data$portees , ylim= c(0.5,2.5) , xlim = c(-1.5,2),ylab = "nb jeunes/ nb poules", xlab = "NAO hiver", main = "NAO hiver en fonction du nombre de jeunes par poule")
+a <- 0.684; b <- 0.055; c <- -0.069; a2 <- 0.407; a3 <- 0.3 ; a4 <- 0.57
+curve(exp(a + b * x + c * x^2), add = TRUE, col = "red", lwd = 2)
+curve(exp(a2 + b * x + c * x^2), add = TRUE, col = "red", lwd = 2, lty = 2)
+curve(exp(a3 + b * x + c * x^2), add = TRUE, col = "red", lwd = 2, lty = 3)
+curve(exp(a4 + b * x + c * x^2), add = TRUE, col = "red", lwd = 2, lty = 4)
+######## 1. Description des données #######
+
+### Statistiques descriptives
+summary(data)
+var(data$NAOdjfm, na.rm = TRUE) # variance de NAO hiver
+var(data$jeunes, na.rm = TRUE) # variance du nombre de jeunes
+var(data$poules, na.rm = TRUE) # variance du nombre de poules
+sort(unique(data$site)) # il y a 58 sites 
+data %>%
+  group_by(region) %>%
+  summarise(nb_sites = n_distinct(site))
+# nombre de poussin par nombre de poule
+mean(data$jeunes/data$poules, na.rm = TRUE) # moyenne du nombre de jeunes par poule
+var(data$jeunes/data$poules, na.rm = TRUE) # variance du nombre de jeunes par poule
+
+### Figures
+#  NAOdjfm en fonction des années
+ggplot(data, aes(x = annee, y = NAOdjfm)) +
+  geom_line() +
+  geom_point() +
+  xlab("Année") +
+  ylab("NAO hiver") +
+  theme_minimal()
+# Histogramme du nombre de jeunes par poule
+hist(data$portees, xlab = "nb jeunes/ nb poules", main = "Histogramme du nombre de jeunes par poule", col = "lightblue" ) 
+
+### Bonus : Modèle linéaire de NAO en fonction des années
+data$annee<-data$annee - min(data$annee) # on centre les années pour que le modèle converge mieux
+NAO_an <- lm(NAOdjfm ~ annee , data = data) # régression linéaire de NAO en fonction des années
+summary(NAO_an) # le coefficient de la régression est négatif
+# verification du modèle :
+par(mfrow = c(2, 2))
+plot(NAO_an) 
+par(mfrow = c(1, 1))
+### Mettre au bon format les données !!!
+str(data)
+data$region<-as.factor(data$region) # région en facteur
+data$site<-as.factor(data$site) # site facteur
+data$site<-as.numeric(data$site) # site numérique (1 à 58)
+# centrer reduire NAO
+mean_NAO <- mean(data$NAOdjfm, na.rm = TRUE)
+sd_NAO <- sd(data$NAOdjfm, na.rm = TRUE)
+data$NAOdjfm<-(data$NAOdjfm - mean_NAO) / sd_NAO
+hist(data$NAOdjfm, xlab = "NAO hiver centré réduit", main = "Histogramme de NAO hiver centré réduit", col = "lightblue" )
+
+########## 2. Ajustement d'un modèle simple ##################
+# Modèle mixte de poisson avec NAO en effet fixe et site en effet aléatoire sur l'intercept
+mod_simple <- function(){
+  # likelihood
+  for(i in 1:n){
+    y[i] ~ dpois(lambda[i])
+    log(lambda[i]) <- log(poule[i]) + a[site[i]] + b * x[i] 
+  } 
+  for (j in 1:nbsite){
+    a[j] ~ dnorm(mu.a, tau.a)
+  } 
+  # priors
+  b ~ dnorm(0, 1/1.5^2)
+  mu.a ~ dnorm(0, 1/1.5^2)
+  tau.a <- 1 / (sd.a * sd.a)
+  sd.a ~ dunif(0, 100)
+}
+
+# data
+datax <- list(n = nrow(data),
+              y = data$jeunes,
+              x = data$NAOdjfm, # attention à bien centrer et réduire auparavant
+              site = data$site,
+              nbsite = 58,
+              poule = data$poules)
+
+# initial values
+init1 <- list(mu.a = -0.5, b = -0.5, sd.a = 0.5)
+init2 <- list(mu.a = 0.5, b = 0.5, sd.a = 1.5)
+inits <- list(init1,init2) 
+
+# parameters to monitor
+params <- c("mu.a", "sd.a", "b")
+
+# call jags to fit model
+mod_simple_fit <- jags(data = datax,
+                       inits = inits,
+                       parameters.to.save = params,
+                       model.file = mod_simple,
+                       n.chains = 2,
+                       n.iter = 5000,
+                       n.burnin = 2500,
+                       n.thin = 1)
+mod_simple_fit # Verifier Rhat ~1 et n.eff > 400 ; regarder les paramètres (mu.vect + IC)
+
+# traceplot
+traceplot(mod_simple_fit)
+
+
+
+####################### Obtenir les estimations des paramètres du modèle #######################
+
+# compute posterior mean
+apply(mod_simple_fit$BUGSoutput$sims.matrix, 2, mean)
+
+# compute posterior sd
+apply(mod_simple_fit$BUGSoutput$sims.matrix, 2, sd)
+
+# compute credible intervals
+apply(mod_simple_fit$BUGSoutput$sims.matrix, 2, quantile, probs = c(2.5, 97.5)/100)
+
+# have a look to posterior distributions
+hist(mod_simple_fit$BUGSoutput$sims.matrix[,"b"])
+hist(mod_simple_fit$BUGSoutput$sims.matrix[,"mu.a"])
+hist(mod_simple_fit$BUGSoutput$sims.matrix[,"sd.a"])
+
