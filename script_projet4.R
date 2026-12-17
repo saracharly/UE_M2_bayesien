@@ -59,6 +59,7 @@ par(mfrow = c(1, 1))
 ### Mettre au bon format les données !!!
 str(data)
 data$region<-as.factor(data$region) # région en facteur
+data$region_id<-as.numeric(data$region) # région en numérique (1 à 4)
 data$site<-as.factor(data$site) # site facteur
 data$site<-as.numeric(data$site) # site numérique (1 à 58)
 # centrer reduire NAO
@@ -110,26 +111,140 @@ mod_simple_fit <- jags(data = datax,
                        n.iter = 5000,
                        n.burnin = 2500,
                        n.thin = 1)
-mod_simple_fit # Verifier Rhat ~1 et n.eff > 400 ; regarder les paramètres (mu.vect + IC)
+mod_simple_fit # Verifier Rhat ~1 et n.eff > 400 ; regarder les paramètres (mu.vect + IC); regarder DIC
 
 # traceplot
 traceplot(mod_simple_fit)
 
+##############################################
+########## COMPARAISON DE MODÈLES ############
+##############################################
+
+########## 3.a Ajustement d'un modèle avec l'effet quadratique  ##################
+# Modèle mixte de poisson avec NAO en effet fixe quadratique et site en effet aléatoire sur l'intercept
+mod_NAO2 <- function(){
+  # likelihood
+  for(i in 1:n){
+    y[i] ~ dpois(lambda[i])
+    log(lambda[i]) <- log(poule[i]) + a[site[i]] + b * x[i] + c * x[i] * x[i]
+  } 
+  for (j in 1:nbsite){
+    a[j] ~ dnorm(mu.a, tau.a)
+  } 
+  # priors
+  c ~ dnorm(0, 1/1.5^2)
+  b ~ dnorm(0, 1/1.5^2)
+  mu.a ~ dnorm(0, 1/1.5^2)
+  tau.a <- 1 / (sd.a * sd.a)
+  sd.a ~ dunif(0, 100)
+}
+
+# data
+datax <- list(n = nrow(data),
+              y = data$jeunes,
+              x = data$NAOdjfm, # attention à bien centrer et réduire auparavant
+              site = data$site,
+              nbsite = 58,
+              poule = data$poules)
+
+# initial values
+init1 <- list(mu.a = -0.5, b = -0.5, c = -0.5)  # volontairement on a pas mis les parametres initiaux sd.a pour voir si le modele converge vers la bonne valeur.
+init2 <- list(mu.a = 0.5, b = 0.5, c = -0.5)
+inits <- list(init1,init2) 
+
+# parameters to monitor
+params <- c("mu.a", "sd.a", "b", "c" )
+
+# call jags to fit model
+mod_NAO2_fit <- jags(data = datax,
+                       inits = inits,
+                       parameters.to.save = params,
+                       model.file = mod_NAO2,
+                       n.chains = 2,
+                       n.iter = 5000,
+                       n.burnin = 2500,
+                       n.thin = 1)
+mod_NAO2_fit # Verifier Rhat ~1 et n.eff > 400 ; regarder les paramètres (mu.vect + IC)
+
+# traceplot
+traceplot(mod_NAO2_fit)
+
+########## 3.b Ajustement d'un modèle avec effet quadratique du NAO + effet région ##################
+# Modèle mixte de poisson avec NAO en effet fixe quadratique et site en effet aléatoire sur l'intercept
+mod_NAO2_region <- function(){
+  # likelihood
+  for(i in 1:n){
+    y[i] ~ dpois(lambda[i])
+    log(lambda[i]) <- log(poule[i]) + a[site[i]] + b * x[i] + c * x[i] * x[i] + d[region[i]]
+  } 
+  for (j in 1:nbsite){
+    a[j] ~ dnorm(mu.a, tau.a)
+  } 
+  # priors
+  d[1] <- 0
+  for (k in 2:nbregion){ 
+    d[k] ~ dnorm(0, 1/1.5^2)
+  }
+  c ~ dnorm(0, 1/1.5^2)
+  b ~ dnorm(0, 1/1.5^2)
+  mu.a ~ dnorm(0, 1/1.5^2)
+  tau.a <- 1 / (sd.a * sd.a)
+  sd.a ~ dunif(0, 100)
+}
+
+# data
+datax2 <- list(n = nrow(data),
+              y = data$jeunes,
+              x = data$NAOdjfm, # attention à bien centrer et réduire auparavant
+              site = data$site,
+              region = data$region_id,
+              nbregion = length(unique(data$region_id)),
+              nbsite = 58,
+              poule = data$poules)
+
+# initial values
+init1 <- list(mu.a = -0.5, b = -0.5, c = -0.5, d = c(NA, -0.5, -0.5, -0.5), sd.a = 0.5)
+init2 <- list(mu.a = 0.5, b = 0.5, c = 0.5, d = c(NA, 0.5, 0.5, 0.5), sd.a = 1.5)
+inits <- list(init1,init2) 
+
+# parameters to monitor
+params <- c("mu.a", "sd.a", "b", "c", "d[2]", "d[3]", "d[4]" )
+
+# call jags to fit model
+mod_NAO2_region_fit <- jags(data = datax2,
+                     inits = inits,
+                     parameters.to.save = params,
+                     model.file = mod_NAO2_region,
+                     n.chains = 2,
+                     n.iter = 40000,
+                     n.burnin = 2500,
+                     n.thin = 1)
+mod_NAO2_region_fit # Verifier Rhat ~1 et n.eff > 400 ; regarder les paramètres (mu.vect + IC)
+
+# traceplot
+traceplot(mod_NAO2_region_fit)
+
+############# Obtenir les DIC des modèles ############
 
 
-####################### Obtenir les estimations des paramètres du modèle #######################
-
+####################### 4. Obtenir les estimations des paramètres du meilleur modèle #######################
+# Le modèle ayant le DIC le plus bas est celui avec l'effet quadratique du NAO mais sans l'effet région.
 # compute posterior mean
-apply(mod_simple_fit$BUGSoutput$sims.matrix, 2, mean)
+apply(mod_NAO2_fit$BUGSoutput$sims.matrix, 2, mean)
 
 # compute posterior sd
-apply(mod_simple_fit$BUGSoutput$sims.matrix, 2, sd)
+apply(mod_NAO2_fit$BUGSoutput$sims.matrix, 2, sd)
 
 # compute credible intervals
-apply(mod_simple_fit$BUGSoutput$sims.matrix, 2, quantile, probs = c(2.5, 97.5)/100)
+apply(mod_NAO2_fit$BUGSoutput$sims.matrix, 2, quantile, probs = c(2.5, 97.5)/100)
 
 # have a look to posterior distributions
-hist(mod_simple_fit$BUGSoutput$sims.matrix[,"b"])
-hist(mod_simple_fit$BUGSoutput$sims.matrix[,"mu.a"])
-hist(mod_simple_fit$BUGSoutput$sims.matrix[,"sd.a"])
+
+hist(mod_NAO2_fit$BUGSoutput$sims.matrix[,"mu.a"])
+hist(mod_NAO2_fit$BUGSoutput$sims.matrix[,"sd.a"])
+par(mfrow = c(1, 2))
+hist(mod_NAO2_fit$BUGSoutput$sims.matrix[,"b"])
+abline(v = 0.055, col = "red", lwd = 2)
+hist(mod_NAO2_fit$BUGSoutput$sims.matrix[,"c"])
+abline(v = -0.069, col = "red", lwd = 2)
 
