@@ -224,6 +224,63 @@ mod_NAO2_region_fit # Verifier Rhat ~1 et n.eff > 400 ; regarder les paramètres
 # traceplot
 traceplot(mod_NAO2_region_fit)
 
+################################ Modèle avec sites inclus dans régions ##########################
+region_site <- data %>%
+  distinct(site, region_id) %>%
+  arrange(site) %>%
+  pull(region_id)
+length(region_site)  # doit valoir 58 (un site = une seule région)
+
+mod_nested <- function(){
+  # likelihood
+  for(i in 1:n){
+    y[i] ~ dpois(lambda[i])
+    log(lambda[i]) <- log(poule[i]) + a[site[i]] + b * x[i] + c * x[i] * x[i]
+  }
+  # effet site aléatoire, niché dans la région
+  for (j in 1:nbsite){
+    a[j] ~ dnorm(mu.a[region_site[j]], tau.a)
+  }
+  # une moyenne par région
+  for (k in 1:nbregion){
+    mu.a[k] ~ dnorm(0, 1/1.5^2)
+  }
+  # priors
+  b ~ dnorm(0, 1/1.5^2)
+  c ~ dnorm(0, 1/1.5^2)
+  tau.a <- 1 / (sd.a * sd.a)
+  sd.a ~ dunif(0, 100)
+}
+
+datax3 <- list(n = nrow(data),
+               y = data$jeunes,
+               x = data$NAOdjfm,
+               site = data$site,
+               nbsite = 58,
+               region_site = region_site,
+               nbregion = 4,
+               poule = data$poules)
+
+init1 <- list(mu.a = rep(-0.5, 4), b = -0.5, c = -0.5, sd.a = 0.5)
+init2 <- list(mu.a = rep(0.5, 4),  b = 0.5,  c = 0.5,  sd.a = 1.5)
+inits <- list(init1,init2) 
+
+params <- c("mu.a", "sd.a", "b", "c")
+
+# call jags to fit model
+mod_nested_fit <- jags(data = datax3,
+                            inits = inits,
+                            parameters.to.save = params,
+                            model.file = mod_nested,
+                            n.chains = 2,
+                            n.iter = 10000,
+                            n.burnin = 2500,
+                            n.thin = 1)
+mod_nested_fit # Verifier Rhat ~1 et n.eff > 400 ; regarder les paramètres (mu.vect + IC)
+
+# traceplot
+traceplot(mod_nested_fit)
+
 ############# Obtenir les DIC des modèles ############
 
 
