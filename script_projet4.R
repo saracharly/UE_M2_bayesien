@@ -4,6 +4,8 @@
 # attention à bien centrer réduire la variable explicative.
 # Verifier la convergence, R hat, n iteration efficace >400
 # transformer en numeric la variables aléatoire pour le codage
+# 
+set.seed(2024)
 
 ### Packages 
 library(ggplot2)
@@ -27,8 +29,8 @@ curve(exp(a4 + b * x + c * x^2), add = TRUE, col = "red", lwd = 2, lty = 4)
 ### Statistiques descriptives
 summary(data)
 var(data$NAOdjfm, na.rm = TRUE) # variance de NAO hiver
-var(data$jeunes, na.rm = TRUE) # variance du nombre de jeunes
-var(data$poules, na.rm = TRUE) # variance du nombre de poules
+var(data$jeunes, na.rm = TRUE) # variance du nombre de jeunes : 329 (moy = 18.8)
+var(data$poules, na.rm = TRUE) # variance du nombre de poules : 100 (moy = 12.56)
 sort(unique(data$site)) # il y a 58 sites 
 data %>%
   group_by(region) %>%
@@ -65,8 +67,8 @@ data$site<-as.numeric(data$site) # site numérique (1 à 58)
 # centrer reduire NAO
 mean_NAO <- mean(data$NAOdjfm, na.rm = TRUE)
 sd_NAO <- sd(data$NAOdjfm, na.rm = TRUE)
-data$NAOdjfm<-(data$NAOdjfm - mean_NAO) / sd_NAO
-hist(data$NAOdjfm, xlab = "NAO hiver centré réduit", main = "Histogramme de NAO hiver centré réduit", col = "lightblue" )
+data$NAO_CR<-(data$NAOdjfm - mean_NAO) / sd_NAO
+hist(data$NAO_CR, xlab = "NAO hiver centré réduit", main = "Histogramme de NAO hiver centré réduit", col = "lightblue" )
 
 ########## 2. Ajustement d'un modèle simple ##################
 # Modèle mixte de poisson avec NAO en effet fixe et site en effet aléatoire sur l'intercept
@@ -89,7 +91,7 @@ mod_simple <- function(){
 # data
 datax <- list(n = nrow(data),
               y = data$jeunes,
-              x = data$NAOdjfm, # attention à bien centrer et réduire auparavant
+              x = data$NAO_CR, # attention à bien centrer et réduire auparavant
               site = data$site,
               nbsite = 58,
               poule = data$poules)
@@ -142,7 +144,7 @@ mod_NAO2 <- function(){
 # data
 datax <- list(n = nrow(data),
               y = data$jeunes,
-              x = data$NAOdjfm, # attention à bien centrer et réduire auparavant
+              x = data$NAO_CR, # attention à bien centrer et réduire auparavant
               site = data$site,
               nbsite = 58,
               poule = data$poules)
@@ -169,62 +171,7 @@ mod_NAO2_fit # Verifier Rhat ~1 et n.eff > 400 ; regarder les paramètres (mu.ve
 # traceplot
 traceplot(mod_NAO2_fit)
 
-########## 3.b Ajustement d'un modèle avec effet quadratique du NAO + effet région ##################
-# Modèle mixte de poisson avec NAO en effet fixe quadratique et site en effet aléatoire sur l'intercept
-mod_NAO2_region <- function(){
-  # likelihood
-  for(i in 1:n){
-    y[i] ~ dpois(lambda[i])
-    log(lambda[i]) <- log(poule[i]) + a[site[i]] + b * x[i] + c * x[i] * x[i] + d[region[i]]
-  } 
-  for (j in 1:nbsite){
-    a[j] ~ dnorm(mu.a, tau.a)
-  } 
-  # priors
-  d[1] <- 0
-  for (k in 2:nbregion){ 
-    d[k] ~ dnorm(0, 1/1.5^2)
-  }
-  c ~ dnorm(0, 1/1.5^2)
-  b ~ dnorm(0, 1/1.5^2)
-  mu.a ~ dnorm(0, 1/1.5^2)
-  tau.a <- 1 / (sd.a * sd.a)
-  sd.a ~ dunif(0, 100)
-}
-
-# data
-datax2 <- list(n = nrow(data),
-              y = data$jeunes,
-              x = data$NAOdjfm, # attention à bien centrer et réduire auparavant
-              site = data$site,
-              region = data$region_id,
-              nbregion = length(unique(data$region_id)),
-              nbsite = 58,
-              poule = data$poules)
-
-# initial values
-init1 <- list(mu.a = -0.5, b = -0.5, c = -0.5, d = c(NA, -0.5, -0.5, -0.5), sd.a = 0.5)
-init2 <- list(mu.a = 0.5, b = 0.5, c = 0.5, d = c(NA, 0.5, 0.5, 0.5), sd.a = 1.5)
-inits <- list(init1,init2) 
-
-# parameters to monitor
-params <- c("mu.a", "sd.a", "b", "c", "d[2]", "d[3]", "d[4]" )
-
-# call jags to fit model
-mod_NAO2_region_fit <- jags(data = datax2,
-                     inits = inits,
-                     parameters.to.save = params,
-                     model.file = mod_NAO2_region,
-                     n.chains = 2,
-                     n.iter = 40000,
-                     n.burnin = 2500,
-                     n.thin = 1)
-mod_NAO2_region_fit # Verifier Rhat ~1 et n.eff > 400 ; regarder les paramètres (mu.vect + IC)
-
-# traceplot
-traceplot(mod_NAO2_region_fit)
-
-################################ Modèle avec sites inclus dans régions ##########################
+################################ 3. Modèle avec sites inclus dans régions et NAO quadratique ##########################
 region_site <- data %>%
   distinct(site, region_id) %>%
   arrange(site) %>%
@@ -254,7 +201,7 @@ mod_nested <- function(){
 
 datax3 <- list(n = nrow(data),
                y = data$jeunes,
-               x = data$NAOdjfm,
+               x = data$NAO_CR,
                site = data$site,
                nbsite = 58,
                region_site = region_site,
@@ -299,13 +246,52 @@ apply(mod_NAO2_fit$BUGSoutput$sims.matrix, 2, quantile, probs = c(2.5, 97.5)/100
 
 hist(mod_NAO2_fit$BUGSoutput$sims.matrix[,"mu.a"])
 hist(mod_NAO2_fit$BUGSoutput$sims.matrix[,"sd.a"])
+#
 par(mfrow = c(1, 2))
 hist(mod_NAO2_fit$BUGSoutput$sims.matrix[,"b"])
 abline(v = 0.055, col = "red", lwd = 2)
 hist(mod_NAO2_fit$BUGSoutput$sims.matrix[,"c"])
 abline(v = -0.069, col = "red", lwd = 2)
+
 par(mfrow = c(1, 1))
 
 plot(data$NAOdjfm ,data$portees ,ylab = "nb jeunes par poules", ylim= c(0.5,3), xlab = "NAO hiver centré-réduit", main = "NAO hiver en fonction du nombre de jeunes par poule")
 a <- 0.55; b <- 0.014; c <- -0.053;
 curve(exp(a + b * x + c * x^2), add = TRUE, col = "red", lwd = 2)
+
+# test shapiro sur NAO
+shapiro.test(data$NAOdjfm) # p-value = 0.0001 < 0.05 donc on rejette H0 : NAO n'est pas normalement distribué
+
+############################ 5. Comparaison avec l'article ##########################
+# Estimateurs article : a <- 0.684; b <- 0.055; c <- -0.069; a2 <- 0.407; a3 <- 0.3 ; a4 <- 0.57
+## Figure de l'article ##
+plot(data$NAOdjfm ,data$portees , ylim= c(0.5,2.5) , xlim = c(-1.5,2),ylab = "nb jeunes/ nb poules", xlab = "NAO hiver", main = "NAO hiver en fonction du nombre de jeunes par poule")
+
+# Estimations du modèle nested
+mu <- as.numeric(mod_nested_fit$BUGSoutput$mean$mu.a)
+a <- mu[4]; a2 <- mu[2]; a3 <- mu[3]; a4 <- mu[1]
+b <- as.numeric(mod_nested_fit$BUGSoutput$mean$b)
+c <- as.numeric(mod_nested_fit$BUGSoutput$mean$c)
+
+# Centrage-réduction, comme pour les données du modèle
+z <- function(x) (x - mean_NAO) / sd_NAO
+
+curve(exp(a  + b * z(x) + c * z(x)^2), add = TRUE, col = "red", lwd = 2)
+curve(exp(a2 + b * z(x) + c * z(x)^2), add = TRUE, col = "red", lwd = 2, lty = 2)
+curve(exp(a3 + b * z(x) + c * z(x)^2), add = TRUE, col = "red", lwd = 2, lty = 3)
+curve(exp(a4 + b * z(x) + c * z(x)^2), add = TRUE, col = "red", lwd = 2, lty = 4)
+legend("topright", legend = levels(data$region),
+       col = "red", lwd = 1.5, lty = 1:4,
+       cex = 0.8,       # taille de la légende
+       bg = "white")    # fond blanc de la légende
+
+#
+par(mfrow = c(2, 2))
+hist(mod_nested_fit$BUGSoutput$sims.matrix[,"mu.a[4]"], main = "Pré-Alpes", xlab = "", ylab = "")
+abline(v = 0.684, col = "red", lwd = 2)
+hist(mod_nested_fit$BUGSoutput$sims.matrix[,"mu.a[2]"], main = "Alpes du Nord", xlab = "", ylab = "")
+abline(v = 0.407, col = "red", lwd = 2)
+hist(mod_nested_fit$BUGSoutput$sims.matrix[,"mu.a[3]"], main = "Alpes du Sud", xlab = "", ylab = "")
+abline(v = 0.3, col = "red", lwd = 2)
+hist(mod_nested_fit$BUGSoutput$sims.matrix[,"mu.a[1]"], main = "Alpes intérieures", xlab = "", ylab = "")
+abline(v = 0.57, col = "red", lwd = 2)
